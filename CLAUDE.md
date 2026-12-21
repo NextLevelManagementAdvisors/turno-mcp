@@ -22,7 +22,7 @@ Deploy to the production VPS:
 ```bash
 # /opt/turno-mcp is NOT a git checkout and is NOT in /opt/nlma-redeploy/services.list,
 # so it does not auto-deploy. Ship the tree, then rebuild both containers.
-tar czf /tmp/turno-deploy.tgz src egress docker-compose.yml package.json tsconfig.json tests
+tar czf /tmp/turno-deploy.tgz src egress docker-compose.yml package.json package-lock.json tsconfig.json tests
 scp /tmp/turno-deploy.tgz root@178.16.141.166:/tmp/
 ssh root@178.16.141.166 'cd /opt/turno-mcp && tar xzf /tmp/turno-deploy.tgz \
   && docker compose build && docker compose up -d'
@@ -99,7 +99,11 @@ Conventions:
 - Handlers should return `jsonContent(...)` for normal responses; errors thrown from `TurnoClient` are caught by `register.ts` and formatted via `formatToolError`.
 - Path params go in the URL via template literals; body params are passed as `{ body: args }`; query params as `{ query: args }` — `TurnoClient` handles array-style `?foo[]=1&foo[]=2` encoding.
 
-Tool count: 49 — covers all 51 distinct Turno v2 REST endpoints minus `GET /v2/oauth/authorize` (browser-only consent screen, not callable over MCP).
+Tool count: 49 plus the three code mode tools — covers all 51 distinct Turno v2 REST endpoints minus `GET /v2/oauth/authorize` (browser-only consent screen, not callable over MCP).
+
+### Code mode
+
+`code_mode_search`, `code_mode_execute` and `code_mode_apply` let one script call many tools. Reads run in a QuickJS sandbox, changes are only planned, and apply makes them after a person agrees. See [docs/code-mode.md](docs/code-mode.md). `destructive` decides whether a tool is planned or run, so set it on every tool that changes anything, and add a tool that handles credentials to `EXCLUDED` in [src/tools/code-mode-tools.ts](src/tools/code-mode-tools.ts).
 
 ## Operational gotchas
 

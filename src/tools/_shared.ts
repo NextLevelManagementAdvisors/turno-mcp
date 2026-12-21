@@ -1,3 +1,4 @@
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Logger } from "../logger.js";
 import type { TurnoClient } from "../turno-client.js";
@@ -7,6 +8,8 @@ export interface ToolContext {
   client: TurnoClient;
   logger: Logger;
   tenantId?: string;
+  /** Aborts when the client cancels the MCP request or goes away. */
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {
@@ -54,6 +57,7 @@ export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
   name: string;
   description: string;
   destructive?: boolean;
+  annotations?: ToolAnnotations;
   inputShape: S;
   handler: (args: z.infer<z.ZodObject<S>>, ctx: ToolContext) => Promise<ToolResult>;
 }
@@ -68,6 +72,7 @@ export interface AnyToolDef {
   name: string;
   description: string;
   destructive?: boolean;
+  annotations?: ToolAnnotations;
   inputShape: z.ZodRawShape;
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;
 }
@@ -134,6 +139,10 @@ function zodToJsonProperty(schema: z.ZodTypeAny): {
     property.properties = nested.properties;
     property.required = nested.required;
     property.additionalProperties = false;
+  } else if (inner instanceof z.ZodRecord) {
+    property.type = "object";
+    property.additionalProperties =
+      inner.valueSchema instanceof z.ZodAny ? true : zodToJsonProperty(inner.valueSchema as z.ZodTypeAny).property;
   } else {
     // Fallback: allow anything.
     property.type = "string";

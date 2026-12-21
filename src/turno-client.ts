@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { Logger } from "./logger.js";
 import { recordOutboundError } from "./health-state.js";
 import { config } from "./config.js";
+import { requestScope } from "./request-scope.js";
 
 export class TurnoApiError extends Error {
   constructor(
@@ -249,6 +251,12 @@ export class TurnoClient {
     return this.opts.partnerId || undefined;
   }
 
+  /** Identifies the credentials without revealing them. */
+  get accountKey(): string {
+    const { partnerId = "", bearerToken, baseUrl } = this.opts;
+    return createHash("sha256").update(JSON.stringify([partnerId, bearerToken, baseUrl])).digest("hex");
+  }
+
   async get<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
     return this.request<T>("GET", path, opts);
   }
@@ -267,6 +275,14 @@ export class TurnoClient {
     path: string,
     opts: RequestOptions,
   ): Promise<T> {
+    const scope = requestScope.getStore();
+    if (scope?.mode === "read" && method !== "GET") {
+      throw new Error(`Code mode permits only read-only requests here (blocked ${method} ${path}). Nothing was changed.`);
+    }
+    const abandon = scope?.mode === "read" ? scope.signal : undefined;
+    /** A planned change is sent again only when Turno refused it unread (429). */
+    const sendOnce = scope?.mode === "write";
+
     const url = this.buildUrl(path, opts.query);
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -284,6 +300,7 @@ export class TurnoClient {
     const timeoutMs = this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const maxAttempts = RETRY_DELAYS_MS.length + 1;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      abandon?.throwIfAborted();
       const started = Date.now();
       let res: Response;
       try {
@@ -291,9 +308,12 @@ export class TurnoClient {
           method,
           headers,
           body,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: abandon
+            ? AbortSignal.any([abandon, AbortSignal.timeout(timeoutMs)])
+            : AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {
+        abandon?.throwIfAborted();
         const timedOut =
           err instanceof DOMException &&
           (err.name === "TimeoutError" || err.name === "AbortError");
@@ -307,7 +327,7 @@ export class TurnoClient {
           },
           "turno api network error",
         );
-        if (attempt >= maxAttempts) {
+        if (attempt >= maxAttempts || sendOnce) {
           recordOutboundError({ status: 0, path });
           throw new TurnoNetworkError(method, path, err, timedOut);
         }
@@ -360,7 +380,8 @@ export class TurnoClient {
         throw new TurnoCloudflareError(method, path, cfRay);
       }
 
-      const canRetry = attempt < maxAttempts && isRetriableStatus(res.status);
+      const canRetry =
+        attempt < maxAttempts && isRetriableStatus(res.status) && (!sendOnce || res.status === 429);
       if (!canRetry) {
         recordOutboundError({ status: res.status, path });
         const err = new TurnoApiError(res.status, parsed, method, path, resHeaders);
