@@ -3,7 +3,8 @@
 Multi-user MCP server for [Turno](https://turno.com) (formerly TurnoverBnB).
 Exposes the full v2 REST API — 49 tools covering properties, bookings, blocked
 dates, projects, assignments, cleaners, checklists, problems, reviews, and
-webhooks.
+webhooks. Three more tools add [code mode](docs/code-mode.md): one script over
+many tools, with changes planned first and made only after approval.
 
 Two run modes:
 

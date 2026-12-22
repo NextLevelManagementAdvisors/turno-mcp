@@ -17,6 +17,7 @@ import { blockedDateTools } from "./blocked-dates.js";
 import { bookingTools } from "./bookings.js";
 import { checklistTools } from "./checklists.js";
 import { cleanerTools } from "./cleaners.js";
+import { codeModeTools } from "./code-mode-tools.js";
 import { oauthTools } from "./oauth.js";
 import { problemTools } from "./problems.js";
 import { projectTools } from "./projects.js";
@@ -24,7 +25,8 @@ import { propertyTools } from "./properties.js";
 import { reviewTools } from "./reviews.js";
 import { webhookTools } from "./webhooks.js";
 
-export const allTools: AnyToolDef[] = [
+/** One tool per Turno endpoint. */
+export const apiTools: AnyToolDef[] = [
   ...assignmentTools,
   ...blockedDateTools,
   ...bookingTools,
@@ -37,6 +39,8 @@ export const allTools: AnyToolDef[] = [
   ...reviewTools,
   ...webhookTools,
 ];
+
+export const allTools: AnyToolDef[] = [...apiTools, ...codeModeTools(apiTools)];
 
 export function registerTools(server: Server, ctx: ToolContext): void {
   const byName = new Map<string, AnyToolDef>();
@@ -52,10 +56,11 @@ export function registerTools(server: Server, ctx: ToolContext): void {
       name: t.name,
       description: t.description,
       inputSchema: shapeToJsonSchema(t.inputShape),
+      ...(t.annotations ? { annotations: t.annotations } : {}),
     })),
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const tool = byName.get(req.params.name);
     let result: ToolResult;
     if (!tool) {
@@ -66,7 +71,7 @@ export function registerTools(server: Server, ctx: ToolContext): void {
     } else {
       try {
         const parsed = z.object(tool.inputShape).parse(req.params.arguments ?? {});
-        result = await tool.handler(parsed as Record<string, unknown>, ctx);
+        result = await tool.handler(parsed as Record<string, unknown>, { ...ctx, signal });
       } catch (err) {
         result = formatToolError(err);
       }
