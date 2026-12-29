@@ -73,6 +73,9 @@ rotate `TURNO_ENCRYPTION_KEY` (invalidates everyone's bearer).
   callers). Non-retriable status codes throw on first attempt. Verified via
   a 4-case mock-fetch unit check: 3-attempts-succeed, throws-after-max,
   no-retry-on-4xx, retry-after-honored.
+  Narrowed 2026-12-29 (#13): only a GET is retried on a 5xx or a network error.
+  A write is retried on 429 alone, because after the others it may already have
+  gone through.
 - [x] **Per-request timeout (default 30s).** [S — done 2026-04-21]
   Each fetch attempt in TurnoClient now uses `AbortSignal.timeout(timeoutMs)`
   so a hung Turno socket can't pin a Node handler. Default 30000ms, override

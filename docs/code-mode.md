@@ -25,7 +25,7 @@ The response lists every planned change with its arguments. Show those to the pe
 
 - Apply runs the stored calls, not the script, one at a time and in order.
 - It stops at the first failure, and that plan never continues.
-- It sends each change once. After a timeout, a dropped connection or a 5xx the change may have gone through, so it counts as failed instead of being sent again. Only a 429 is retried.
+- It sends each change once, as this server does with every write. After a timeout, a dropped connection or a 5xx the change may have gone through, so it counts as failed instead of being sent again. Only a 429 is retried.
 - It starts no new step after 90 seconds. Calling it again continues with the rest.
 - Calling it again on a finished plan reports the outcomes and changes nothing.
 - A plan lasts one hour, belongs to one set of Turno credentials, and is lost on a restart.

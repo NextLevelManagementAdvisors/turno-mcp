@@ -2,7 +2,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Logger } from "../logger.js";
 import type { TurnoClient } from "../turno-client.js";
-import { TurnoApiError, TurnoCloudflareError } from "../turno-client.js";
+import { TurnoApiError, TurnoCloudflareError, unknownOutcomeWarning } from "../turno-client.js";
 
 export interface ToolContext {
   client: TurnoClient;
@@ -38,7 +38,7 @@ export function formatToolError(err: unknown): ToolResult {
       content: [
         {
           type: "text",
-          text: `Turno API error ${err.status} on ${err.method} ${err.path}\n${JSON.stringify(err.body, null, 2)}`,
+          text: `Turno API error ${err.status} on ${err.method} ${err.path}${unknownOutcomeWarning(err.method, err.status)}\n${JSON.stringify(err.body, null, 2)}`,
         },
       ],
       isError: true,

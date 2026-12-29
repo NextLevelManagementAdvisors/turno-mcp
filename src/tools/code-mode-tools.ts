@@ -70,7 +70,7 @@ function buildHost(tools: readonly AnyToolDef[], ctx: ToolContext): CodeModeHost
       return ok ? { ok, value } : { ok, error: text };
     },
     change: async (name, args) => {
-      const { ok, text } = await requestScope.run({ mode: "write" }, () => call(name, args));
+      const { ok, text } = await call(name, args);
       ctx.logger.info({ tool: name, ok }, "code mode change applied");
       return { ok, output: text };
     },

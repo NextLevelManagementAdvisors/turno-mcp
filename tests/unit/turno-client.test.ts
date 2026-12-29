@@ -175,3 +175,101 @@ describe("TurnoClient", () => {
     expect((err as TurnoCloudflareError).cfRay).toBe("8f1c2e9a7bd1e4f2-SJC");
   });
 });
+
+type Answer = (signal: AbortSignal) => Promise<Response>;
+
+const ok: Answer = async () => Response.json({ id: 1 });
+const status = (code: number): Answer =>
+  async () => Response.json({ error: "no" }, { status: code, headers: { "retry-after": "0" } });
+const cutOff = (fail: (stream: ReadableStreamDefaultController) => void) =>
+  new Response(new ReadableStream({ start: fail }), { status: 200 });
+
+/** After any of these, nobody can tell whether Turno did what it was asked. */
+const UNCLEAR: Array<[string, Answer, Record<string, unknown>]> = [
+  ["a 500", status(500), { name: "TurnoApiError", status: 500 }],
+  ["a 502", status(502), { name: "TurnoApiError", status: 502 }],
+  ["Cloudflare giving up on Turno (524)", status(524), { name: "TurnoApiError", status: 524 }],
+  ["a dropped connection", () => Promise.reject(new TypeError("fetch failed")), { name: "TurnoNetworkError", timedOut: false }],
+  ["a timeout", (signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason));
+  }), { name: "TurnoNetworkError", timedOut: true }],
+  ["an answer that breaks off", async () => cutOff((stream) => stream.error(new TypeError("terminated"))), { name: "TurnoNetworkError", timedOut: false }],
+  ["an answer that stalls", async (signal) => cutOff((stream) => {
+    signal.addEventListener("abort", () => stream.error(signal.reason));
+  }), { name: "TurnoNetworkError", timedOut: true }],
+];
+const WARNING = "It may have gone through, so check Turno before trying again.";
+
+/** A client that gets these answers in turn. The last one repeats. */
+function clientAnswered(...answers: Answer[]) {
+  const sent: Array<{ method: string; url: string; body: unknown }> = [];
+  const client = new TurnoClient({
+    baseUrl: "https://api.test/v2",
+    bearerToken: "t",
+    timeoutMs: 20,
+    fetchImpl: (async (url: string, { method, body, signal }: RequestInit) => {
+      sent.push({ method: method!, url, body });
+      return answers[Math.min(sent.length, answers.length) - 1](signal!);
+    }) as unknown as typeof fetch,
+  });
+  return { client, sent };
+}
+
+describe.each(["post", "patch", "delete"] as const)("a failed %s", (method) => {
+  const write = (client: TurnoClient) => client[method]("/projects/1", { body: { summary: "Turnover" } });
+
+  it.each(UNCLEAR)("is not sent again after %s, and the caller is told to check first", async (_name, fail, error) => {
+    const { client, sent } = clientAnswered(fail, ok);
+    await expect(write(client)).rejects.toMatchObject({ ...error, message: expect.stringContaining(WARNING) });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("is sent again after a 429, which Turno refused unread", async () => {
+    const { client, sent } = clientAnswered(status(429), status(429), ok);
+    await expect(write(client)).resolves.toEqual({ id: 1 });
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((request) => JSON.stringify(request))).size).toBe(1);
+  });
+
+  it("is not sent a third time when a 429 is followed by a 502", async () => {
+    const { client, sent } = clientAnswered(status(429), status(502), ok);
+    await expect(write(client)).rejects.toMatchObject({ status: 502, message: expect.stringContaining(WARNING) });
+    expect(sent).toHaveLength(2);
+  });
+
+  it.each([[400, 1], [401, 1], [404, 1], [409, 1], [422, 1], [429, 3]])("takes a %i as a clear no", async (code, times) => {
+    const { client, sent } = clientAnswered(status(code));
+    await expect(write(client)).rejects.toMatchObject({ status: code, message: expect.not.stringContaining("gone through") });
+    expect(sent).toHaveLength(times);
+  });
+
+  it("doesn't take a redirect to nowhere as a clear no", async () => {
+    const { client, sent } = clientAnswered(status(302), ok);
+    await expect(write(client)).rejects.toMatchObject({ status: 302, message: expect.stringContaining(WARNING) });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("takes a Cloudflare challenge as a clear no", async () => {
+    const { client, sent } = clientAnswered(async () => new Response(CF_CHALLENGE_BODY, { status: 403 }));
+    await expect(write(client)).rejects.toMatchObject({
+      name: "TurnoCloudflareError", message: expect.not.stringContaining("gone through"),
+    });
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("a failed get", () => {
+  it.each(UNCLEAR)("is sent again after %s", async (_name, fail) => {
+    const { client, sent } = clientAnswered(fail, ok);
+    await expect(client.get("/projects")).resolves.toEqual({ id: 1 });
+    expect(sent).toHaveLength(2);
+  });
+
+  it.each([429, 502])("gives up after three %i answers, with nothing to check", async (code) => {
+    const { client, sent } = clientAnswered(status(code));
+    await expect(client.get("/projects")).rejects.toMatchObject({
+      status: code, message: expect.not.stringContaining("gone through"),
+    });
+    expect(sent).toHaveLength(3);
+  });
+});
