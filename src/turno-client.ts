@@ -10,7 +10,8 @@ import { requestScope } from "./request-scope.js";
  * for a 4xx, which is a clear no, and for a GET, which changes nothing.
  */
 export function unknownOutcomeWarning(method: string, status?: number): string {
-  if (method === "GET" || (status !== undefined && status < 500)) return "";
+  const refused = status !== undefined && status >= 400 && status < 500;
+  if (method === "GET" || refused) return "";
   return ". It may have gone through, so check Turno before trying again.";
 }
 

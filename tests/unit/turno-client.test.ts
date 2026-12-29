@@ -243,6 +243,12 @@ describe.each(["post", "patch", "delete"] as const)("a failed %s", (method) => {
     expect(sent).toHaveLength(times);
   });
 
+  it("doesn't take a redirect to nowhere as a clear no", async () => {
+    const { client, sent } = clientAnswered(status(302), ok);
+    await expect(write(client)).rejects.toMatchObject({ status: 302, message: expect.stringContaining(WARNING) });
+    expect(sent).toHaveLength(1);
+  });
+
   it("takes a Cloudflare challenge as a clear no", async () => {
     const { client, sent } = clientAnswered(async () => new Response(CF_CHALLENGE_BODY, { status: 403 }));
     await expect(write(client)).rejects.toMatchObject({
