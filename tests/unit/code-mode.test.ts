@@ -170,10 +170,15 @@ describe("reads", () => {
     expect(sent).toEqual([]);
   });
 
-  it("aborts an open request at the deadline and doesn't retry it", async () => {
-    answer = ({ signal }) => new Promise((_resolve, reject) => {
+  it.each<[string, typeof answer]>([
+    ["request", ({ signal }) => new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    });
+    })],
+    ["answer", async ({ signal }) => new Response(new ReadableStream({
+      start: (stream) => signal.addEventListener("abort", () => stream.error(signal.reason), { once: true }),
+    }))],
+  ])("aborts an open %s at the deadline and doesn't retry it", async (_name, open) => {
+    answer = open;
     const out = await execute(await connect(), "return tools.turno_list_projects()", { timeoutMs: 200 });
     expect(out.limit).toBe("timeout");
     expect(sent[0].signal.aborted).toBe(true);
@@ -275,6 +280,23 @@ describe("every tool", () => {
       expect((await apply(client, plan)).body.status, name).toBe("done");
       expect(sent.map(({ method }) => method !== "GET"), name).toEqual([true]);
     }
+  });
+
+  it("called directly, sends a read again after a 502 but a write only once, with a warning", async () => {
+    const client = await connect();
+    answer = () => new Response("{}", { status: 502, headers: { "retry-after": "0" } });
+    const { tools } = await client.listTools();
+    const once: string[] = [];
+    for (const { name, inputSchema } of tools.filter((t) => !t.name.startsWith("code_mode_"))) {
+      sent = [];
+      const { isError, body } = await call(client, name, sample(inputSchema));
+      const isRead = sent[0].method === "GET";
+      if (!isRead) once.push(name);
+      expect(isError, name).toBe(true);
+      expect(sent, name).toHaveLength(isRead ? 3 : 1);
+      expect(body.includes("It may have gone through, so check Turno before trying again."), name).toBe(!isRead);
+    }
+    expect(once.sort()).toEqual([...apiTools.filter((t) => t.destructive).map((t) => t.name), "turno_oauth_token_exchange"].sort());
   });
 
   it("refuses a write behind a tool that isn't marked destructive", async () => {

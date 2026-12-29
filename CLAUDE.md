@@ -97,6 +97,7 @@ Conventions:
 - Tool names: `turno_<verb>_<resource>` (e.g. `turno_list_properties`, `turno_create_booking`).
 - Destructive tools (POST/PATCH/DELETE that change Turno state) set `destructive: true` and explicitly mention "DESTRUCTIVE:" in the description so MCP clients can warn users.
 - Handlers should return `jsonContent(...)` for normal responses; errors thrown from `TurnoClient` are caught by `register.ts` and formatted via `formatToolError`.
+- A write is sent once. `TurnoClient` sends a GET again after a timeout, a dropped connection, a 5xx or a 429, but anything else only after a 429, which Turno refused unread. After the other failures the change may have gone through, and a second one could book or bill the same thing twice, so the error tells the caller to check Turno first. Don't retry a write in a handler.
 - Path params go in the URL via template literals; body params are passed as `{ body: args }`; query params as `{ query: args }` — `TurnoClient` handles array-style `?foo[]=1&foo[]=2` encoding.
 
 Tool count: 49 plus the three code mode tools — covers all 51 distinct Turno v2 REST endpoints minus `GET /v2/oauth/authorize` (browser-only consent screen, not callable over MCP).

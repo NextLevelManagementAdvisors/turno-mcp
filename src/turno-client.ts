@@ -4,6 +4,16 @@ import { recordOutboundError } from "./health-state.js";
 import { config } from "./config.js";
 import { requestScope } from "./request-scope.js";
 
+/**
+ * Added to the report of a failed write that Turno may have carried out anyway:
+ * it answered with a 5xx, or its answer never fully arrived (no status). Empty
+ * for a 4xx, which is a clear no, and for a GET, which changes nothing.
+ */
+export function unknownOutcomeWarning(method: string, status?: number): string {
+  if (method === "GET" || (status !== undefined && status < 500)) return "";
+  return ". It may have gone through, so check Turno before trying again.";
+}
+
 export class TurnoApiError extends Error {
   constructor(
     public readonly status: number,
@@ -16,7 +26,7 @@ export class TurnoApiError extends Error {
      */
     public readonly headers: Record<string, string> = {},
   ) {
-    super(`Turno API ${status} on ${method} ${path}: ${stringifyBody(body)}`);
+    super(`Turno API ${status} on ${method} ${path}: ${stringifyBody(body)}${unknownOutcomeWarning(method, status)}`);
     this.name = "TurnoApiError";
   }
 }
@@ -56,7 +66,7 @@ export class TurnoNetworkError extends Error {
     public readonly timedOut: boolean,
   ) {
     const why = timedOut ? "timed out" : cause instanceof Error ? cause.message : String(cause);
-    super(`Turno ${method} ${path} network error: ${why}`);
+    super(`Turno ${method} ${path} network error: ${why}${unknownOutcomeWarning(method)}`);
     this.name = "TurnoNetworkError";
   }
 }
@@ -123,9 +133,10 @@ export interface RequestOptions {
 
 /**
  * Retry ladder (ms between attempts). Length = number of retries, so total
- * attempts = RETRY_DELAYS_MS.length + 1. Transient Turno failures (429,
- * 5xx) get retried on this schedule; Retry-After header overrides the
- * default if the server specifies a larger wait.
+ * attempts = RETRY_DELAYS_MS.length + 1. A GET is retried after a 429, a 5xx, a
+ * timeout or a dropped connection, a write only after a 429 (see `sendOnce`).
+ * Retry-After header overrides the default if the server specifies a larger
+ * wait.
  */
 const RETRY_DELAYS_MS = [200, 1000];
 const MAX_RETRY_AFTER_MS = 30_000;
@@ -280,8 +291,12 @@ export class TurnoClient {
       throw new Error(`Code mode permits only read-only requests here (blocked ${method} ${path}). Nothing was changed.`);
     }
     const abandon = scope?.mode === "read" ? scope.signal : undefined;
-    /** A planned change is sent again only when Turno refused it unread (429). */
-    const sendOnce = scope?.mode === "write";
+    /**
+     * A write is sent again only when Turno refused it unread (429). After a 5xx
+     * or a lost answer it may have gone through, and a second one could book or
+     * bill the same thing twice.
+     */
+    const sendOnce = method !== "GET";
 
     const url = this.buildUrl(path, opts.query);
     const headers: Record<string, string> = {
@@ -303,6 +318,7 @@ export class TurnoClient {
       abandon?.throwIfAborted();
       const started = Date.now();
       let res: Response;
+      let text: string;
       try {
         res = await this.fetchImpl(url, {
           method,
@@ -312,6 +328,8 @@ export class TurnoClient {
             ? AbortSignal.any([abandon, AbortSignal.timeout(timeoutMs)])
             : AbortSignal.timeout(timeoutMs),
         });
+        // Inside the try: an answer that breaks off or stalls is a lost one.
+        text = await res.text();
       } catch (err) {
         abandon?.throwIfAborted();
         const timedOut =
@@ -336,7 +354,6 @@ export class TurnoClient {
       }
       const elapsed = Date.now() - started;
 
-      const text = await res.text();
       let parsed: unknown = text;
       if (text.length > 0) {
         try {
